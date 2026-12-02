@@ -97,6 +97,25 @@ describe('Error Diagnostics (§5 Table Mapping)', () => {
     assert.strictEqual(diag.summary, 'Image Catalog Limit Reached (20 images)');
   });
 
+  it('should diagnose 404 image not found errors with catalog and Docker Hub library/ guidance', () => {
+    const libMsg =
+      "BoxLite Cloud API error (404): Image 'docker.io/library/rileycarney/rc-typing-app' not found";
+    const libDiag = diagnoseError(libMsg);
+    assert.strictEqual(
+      libDiag.summary,
+      'Image Not Found in BoxLite Catalog (Invalid Docker Hub "library/" Prefix)'
+    );
+    assert.strictEqual(libDiag.checklist.some((item) => item.includes('library/')), true);
+
+    const genericMsg = "BoxLite Cloud API error (404): Image 'docker.io/rileycarney/rc-typing-app' not found";
+    const genericDiag = diagnoseError(genericMsg);
+    assert.strictEqual(genericDiag.summary, 'Image Not Found in BoxLite Catalog');
+    assert.strictEqual(
+      genericDiag.checklist.some((item) => item.includes('boots with them')),
+      true
+    );
+  });
+
   it('should diagnose per-box resource limit errors without misattributing to auto_remove', () => {
     const msg =
       'BoxLite Cloud API error (400): Requested resources exceed per-box limits: disk 20GB exceeds the per-box limit of 10GB';

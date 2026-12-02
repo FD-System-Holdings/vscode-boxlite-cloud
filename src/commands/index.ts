@@ -1115,6 +1115,9 @@ export function registerCommands(
       const parsed = parseImageReference(imageName);
       const catalogTarget = parsed.isBuiltin ? imageName : parsed.canonicalName || imageName;
 
+      let inspected: any;
+      let inspectError: any;
+
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
@@ -1122,17 +1125,44 @@ export function registerCommands(
         },
         async () => {
           try {
-            const inspected = await bridge.inspectImage(catalogTarget);
-            const doc = await vscode.workspace.openTextDocument({
-              content: JSON.stringify(inspected, null, 2),
-              language: 'json'
-            });
-            await vscode.window.showTextDocument(doc, { preview: true });
+            inspected = await bridge.inspectImage(catalogTarget);
           } catch (e: any) {
-            vscode.window.showErrorMessage(`Failed to inspect image: ${e.message}`);
+            inspectError = e;
           }
         }
       );
+
+      if (inspectError) {
+        const msg = inspectError?.message || String(inspectError);
+        const lowerMsg = msg.toLowerCase();
+        if (lowerMsg.includes('404') || lowerMsg.includes('not found')) {
+          const suggestedRef =
+            parsed.registry === 'docker.io' &&
+            parsed.repository.startsWith('library/') &&
+            parsed.repository.split('/').length >= 3
+              ? `docker.io/${parsed.repository.slice('library/'.length)}${parsed.tag ? `:${parsed.tag}` : ''}${parsed.digest ? `@${parsed.digest}` : ''}`
+              : imageName;
+          const choice = await vscode.window.showErrorMessage(
+            `Failed to inspect image: ${msg}`,
+            'Use Your Own Image...',
+            'Connect Private Registry...'
+          );
+          if (choice === 'Use Your Own Image...') {
+            await vscode.commands.executeCommand('boxlite.addImage', suggestedRef);
+          } else if (choice === 'Connect Private Registry...') {
+            await vscode.commands.executeCommand('boxlite.addRegistryLogin');
+          }
+        } else {
+          vscode.window.showErrorMessage(`Failed to inspect image: ${msg}`);
+        }
+        return;
+      }
+
+      const doc = await vscode.workspace.openTextDocument({
+        content: JSON.stringify(inspected, null, 2),
+        language: 'json'
+      });
+      await vscode.window.showTextDocument(doc, { preview: true });
     })
   );
 

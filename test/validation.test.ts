@@ -150,6 +150,13 @@ describe('Image Reference, Alias and Registry Validation', () => {
     }
   });
 
+  it('should warn when Docker Hub user/org repository includes library/ prefix', () => {
+    const res = validateImageReference('docker.io/library/rileycarney/rc-typing-app:latest');
+    assert.strictEqual(res.valid, true);
+    assert.ok(res.warning?.includes("do not use 'library/'"));
+    assert.ok(res.warning?.includes('docker.io/rileycarney/rc-typing-app:latest'));
+  });
+
   it('should reject invalid image references', () => {
     assert.strictEqual(validateImageReference('').valid, false);
     assert.strictEqual(validateImageReference('   ').valid, false);

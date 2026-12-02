@@ -398,6 +398,51 @@ class TestBoxLiteBridge(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_inspect_image_falls_back_by_stripping_library_prefix_for_user_repo(self):
+        br = bridge.BoxLiteBridge()
+        br.rt = bridge.RestRuntimeFallback("https://api.boxlite.ai", "bl_key")
+
+        requested_urls = []
+
+        def fake_urlopen(req, timeout=30):
+            requested_urls.append(req.full_url)
+            if "library%2Frileycarney" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", hdrs=None, fp=io.BytesIO(b'{"message":"not found"}')
+                )
+            return FakeHttpResponse({"name": "docker.io/rileycarney/rc-typing-app", "versions": []})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = await br.handle_inspect_image({"name": "docker.io/library/rileycarney/rc-typing-app"})
+
+        self.assertEqual(res["image"]["name"], "docker.io/rileycarney/rc-typing-app")
+        self.assertEqual(
+            requested_urls,
+            [
+                "https://api.boxlite.ai/v1/images/docker.io%2Flibrary%2Frileycarney%2Frc-typing-app",
+                "https://api.boxlite.ai/v1/images/docker.io%2Frileycarney%2Frc-typing-app",
+            ],
+        )
+
+    async def test_dispatch_diagnoses_image_not_found_404_with_library_prefix_hint(self):
+        br = bridge.BoxLiteBridge()
+
+        async def fail_inspect(_args):
+            raise RuntimeError(
+                "BoxLite Cloud API error (404): Image 'docker.io/library/rileycarney/rc-typing-app' not found"
+            )
+
+        br.handle_inspect_image = fail_inspect
+        captured = []
+        with patch.object(bridge, "send_response", side_effect=lambda req_id, ok, data=None, error=None: captured.append((req_id, ok, error))):
+            await br.dispatch({"id": "req_img_404", "op": "inspect_image", "args": {"name": "docker.io/library/rileycarney/rc-typing-app"}})
+
+        self.assertEqual(len(captured), 1)
+        self.assertFalse(captured[0][1])
+        diag = captured[0][2]["diagnosis"]
+        self.assertIn("Image not found in BoxLite catalog", diag)
+        self.assertIn("library/", diag)
+
     async def test_dispatch_diagnoses_image_pull_unauthorized_without_api_key_misattribution(self):
         br = bridge.BoxLiteBridge()
 

@@ -68,6 +68,27 @@ export function diagnoseError(errorMessage: string, code?: string): DiagnosticMe
     };
   }
 
+  if (lower.includes('image') && (lower.includes('404') || lower.includes('not found'))) {
+    if (/docker\.io\/library\/[^/\s'"]+\/[^/\s'"]+/i.test(errorMessage)) {
+      return {
+        summary: 'Image Not Found in BoxLite Catalog (Invalid Docker Hub "library/" Prefix)',
+        checklist: [
+          'Docker Hub user/org repositories do not use "library/" — use "docker.io/<namespace>/<repo>" (or "<namespace>/<repo>") instead of "docker.io/library/<namespace>/<repo>"',
+          'BoxLite\'s Image Catalog only records custom images after a box boots with them (~12s after boot); connecting a private registry stores credentials only',
+          'Boot a box with the image via "BoxLite: Use Your Own Image..." to record it in the catalog'
+        ]
+      };
+    }
+    return {
+      summary: 'Image Not Found in BoxLite Catalog',
+      checklist: [
+        'BoxLite\'s Image Catalog only records custom images after a box boots with them (~12s after boot). Connecting a private registry stores credentials only.',
+        'Verify the image reference and registry login via "BoxLite: Use Your Own Image..." or "BoxLite: Connect Private Registry..."',
+        'If you just booted a box with this image, wait ~12s and refresh the Images view'
+      ]
+    };
+  }
+
   if (lower.includes('certificate_verify_failed') || lower.includes('ssl') && lower.includes('cafile') || lower.includes('ca-certificates')) {
     return {
       summary: 'TLS Certificate Verification Failed for Outbound Proxy',

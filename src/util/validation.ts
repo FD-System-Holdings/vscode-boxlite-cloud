@@ -304,6 +304,21 @@ export function validateImageReference(imageRef: string): {
     };
   }
 
+  if (
+    parsed.registry === 'docker.io' &&
+    parsed.repository.startsWith('library/') &&
+    parsed.repository.split('/').length >= 3
+  ) {
+    const correctedRepo = parsed.repository.slice('library/'.length);
+    const correctedRef = `docker.io/${correctedRepo}${parsed.tag ? `:${parsed.tag}` : ''}${parsed.digest ? `@${parsed.digest}` : ''}`;
+    return {
+      valid: true,
+      warning: `Notice: Docker Hub user/org repositories do not use 'library/' (use '${correctedRef}' or '${correctedRepo}' instead of '${trimmed}').`,
+      resolvedReference: parsed.resolvedRef,
+      canonicalName: parsed.canonicalName
+    };
+  }
+
   return {
     valid: true,
     resolvedReference: parsed.resolvedRef,

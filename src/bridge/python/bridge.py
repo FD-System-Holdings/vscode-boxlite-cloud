@@ -98,6 +98,22 @@ def _canonical_catalog_image_name(image_ref: str) -> str:
     return f"{registry}/{repository}" if repository else ""
 
 
+def _catalog_image_candidates(image_ref: str) -> List[str]:
+    """Return ordered catalog image name candidates, including stripping invalid Docker Hub library/ prefix for user/org repos."""
+    raw = (image_ref or "").strip()
+    candidates: List[str] = []
+    if raw:
+        candidates.append(raw)
+    canonical = _canonical_catalog_image_name(raw)
+    if canonical and canonical not in candidates:
+        candidates.append(canonical)
+    if canonical.startswith("docker.io/library/") and len(canonical.split("/")) >= 4:
+        without_library = "docker.io/" + canonical[len("docker.io/library/"):]
+        if without_library not in candidates:
+            candidates.append(without_library)
+    return candidates
+
+
 def _is_not_found_error(err: Exception) -> bool:
     lower = str(err).lower()
     return "404" in lower or "not found" in lower
@@ -1712,8 +1728,7 @@ class BoxLiteBridge:
     async def handle_inspect_image(self, args: Dict[str, Any]) -> Dict[str, Any]:
         rt = self.ensure_runtime()
         name = args["name"]
-        canonical = _canonical_catalog_image_name(name)
-        candidates = [name] if not canonical or canonical == name else [name, canonical]
+        candidates = _catalog_image_candidates(name)
         img_mgr = self._get_images_handle(rt)
         last_err: Optional[Exception] = None
 
@@ -1780,8 +1795,7 @@ class BoxLiteBridge:
     async def handle_remove_image(self, args: Dict[str, Any]) -> Dict[str, Any]:
         rt = self.ensure_runtime()
         name = args["name"]
-        canonical = _canonical_catalog_image_name(name)
-        candidates = [name] if not canonical or canonical == name else [name, canonical]
+        candidates = _catalog_image_candidates(name)
         img_mgr = self._get_images_handle(rt)
         last_err: Optional[Exception] = None
 
@@ -1812,8 +1826,7 @@ class BoxLiteBridge:
         name = args["name"]
         alias = args["alias"]
         digest = args["digest"]
-        canonical = _canonical_catalog_image_name(name)
-        candidates = [name] if not canonical or canonical == name else [name, canonical]
+        candidates = _catalog_image_candidates(name)
         img_mgr = self._get_images_handle(rt)
         last_err: Optional[Exception] = None
 
@@ -1843,8 +1856,7 @@ class BoxLiteBridge:
         rt = self.ensure_runtime()
         name = args["name"]
         alias = args["alias"]
-        canonical = _canonical_catalog_image_name(name)
-        candidates = [name] if not canonical or canonical == name else [name, canonical]
+        candidates = _catalog_image_candidates(name)
         img_mgr = self._get_images_handle(rt)
         last_err: Optional[Exception] = None
 
@@ -2497,6 +2509,20 @@ class BoxLiteBridge:
                     "Image catalog limit reached: each organization catalog holds up to 20 recorded custom images. "
                     "Remove unused custom images before booting a new image (docs.boxlite.ai/cloud/image-catalog)."
                 )
+            elif "image" in lower_msg and ("404" in lower_msg or "not found" in lower_msg):
+                if re.search(r"docker\.io/library/[^/\s'\"]+/[^/\s'\"]+", message, re.IGNORECASE):
+                    diagnosis = (
+                        "Image not found in BoxLite catalog: Docker Hub user/org repositories do not use 'library/' "
+                        "(use 'docker.io/<namespace>/<repo>' instead of 'docker.io/library/<namespace>/<repo>'). "
+                        "Also note that BoxLite's Image Catalog only records images after a box boots with them (~12s after boot); "
+                        "connecting a private registry stores credentials only."
+                    )
+                else:
+                    diagnosis = (
+                        "Image not found in BoxLite catalog: BoxLite's Image Catalog only records custom images after a box "
+                        "boots with them (~12s after boot). Connecting a private registry stores credentials only — "
+                        "boot a box with the image via 'BoxLite: Use Your Own Image...' first."
+                    )
             elif "box networking is disabled" in lower_msg or "no guest nic" in lower_msg:
                 diagnosis = (
                     "Box networking is permanently disabled: this box was created with Outbound Network disabled "
