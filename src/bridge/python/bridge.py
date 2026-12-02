@@ -2568,6 +2568,7 @@ async def read_stdin_line() -> str:
 
 async def main():
     bridge = BoxLiteBridge()
+    background_tasks: set = set()
     log_debug("BoxLite Python bridge started. Listening on stdin...")
 
     while True:
@@ -2579,10 +2580,23 @@ async def main():
             continue
         try:
             req = json.loads(line)
-            asyncio.create_task(bridge.dispatch(req))
         except json.JSONDecodeError as err:
             log_debug(f"JSON decode error: {err}")
             send_response("error", False, error={"code": "InvalidJson", "message": str(err)})
+            continue
+
+        if not isinstance(req, dict):
+            log_debug(f"Invalid request payload type: {type(req).__name__}")
+            send_response(
+                "error",
+                False,
+                error={"code": "InvalidRequest", "message": "Request payload must be a JSON object"}
+            )
+            continue
+
+        task = asyncio.create_task(bridge.dispatch(req))
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
 
 
 if __name__ == "__main__":

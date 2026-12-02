@@ -16,7 +16,15 @@ import { CheckpointsTreeDataProvider } from '../src/tree/checkpointsProvider';
 import { DomainsTreeDataProvider } from '../src/tree/domainsProvider';
 import { SecretsTreeDataProvider } from '../src/tree/secretsProvider';
 import { LogStreamManager } from '../src/logs/logStream';
-import { SshService, SshStore, SshCliError, ensureBoxKeyBundle, removeBoxKeyBundle } from '../src/ssh';
+import {
+  SshService,
+  SshStore,
+  SshCliError,
+  LocalForwarderManager,
+  BoxliteRestSshClient,
+  ensureBoxKeyBundle,
+  removeBoxKeyBundle
+} from '../src/ssh';
 import { removeAllManagedBlocks } from '../src/ssh/sshConfig';
 import { formatErrorWithDiagnosis } from '../src/util/diagnosis';
 import { createErrorTreeItem, VolumeChildTreeItem } from '../src/tree/nodes';
@@ -600,6 +608,44 @@ describe('Audit Regression Fixes', () => {
         assert.strictEqual(typeof p.dispose, 'function');
         p.dispose();
       }
+    });
+
+    it('deduplicates concurrent LocalForwarderManager.ensureForwarder calls', async () => {
+      const manager = new LocalForwarderManager(
+        new BoxliteRestSshClient(),
+        async () => ({ restUrl: 'https://api.boxlite.ai', apiKey: 'bl_test' })
+      );
+      try {
+        const [a, b] = await Promise.all([
+          manager.ensureForwarder('box-concurrent', 22),
+          manager.ensureForwarder('box-concurrent', 22)
+        ]);
+        assert.strictEqual(a.port, b.port, 'Concurrent ensureForwarder calls should share one listening port');
+      } finally {
+        await manager.dispose();
+      }
+    });
+
+    it('kills broken bridge child process when stdin is closed during sendRequest', async () => {
+      let killed = false;
+      const fakeProc = {
+        killed: false,
+        stdin: { destroyed: true, writable: false },
+        kill: () => {
+          killed = true;
+        }
+      };
+      const client = new BoxLiteBridgeClient(
+        { extensionPath: process.cwd() } as unknown as vscode.ExtensionContext,
+        {} as CredentialsManager,
+        {} as PythonEnvManager,
+        { appendLine: () => {} } as unknown as vscode.OutputChannel
+      );
+      (client as any).process = fakeProc;
+
+      await assert.rejects(() => client.sendRequest('list_boxes', {}, 1000), /Bridge stdin is closed/);
+      assert.strictEqual(killed, true, 'Broken bridge process should be killed on stdin failure');
+      assert.strictEqual((client as any).process, null);
     });
   });
 });

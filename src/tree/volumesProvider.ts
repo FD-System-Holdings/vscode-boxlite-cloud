@@ -2,51 +2,19 @@ import * as vscode from 'vscode';
 import { BoxLiteBridgeClient } from '../bridge/client';
 import { CredentialsManager } from '../auth/credentials';
 import {
+  BaseBoxLiteTreeDataProvider,
   BoxLiteTreeItem,
   VolumeTreeItem,
   VolumeChildTreeItem,
   createErrorTreeItem
 } from './nodes';
 
-export class VolumesTreeDataProvider implements vscode.TreeDataProvider<BoxLiteTreeItem>, vscode.Disposable {
-  private _onDidChangeTreeData = new vscode.EventEmitter<BoxLiteTreeItem | undefined | null | void>();
-  readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
-
-  private startupReady = true;
-  private refreshTimer?: NodeJS.Timeout;
-  private disposed = false;
-
+export class VolumesTreeDataProvider extends BaseBoxLiteTreeDataProvider {
   constructor(
     private bridge: BoxLiteBridgeClient,
     private credentials: CredentialsManager
-  ) {}
-
-  public setStartupReady(ready: boolean): void {
-    this.startupReady = ready;
-  }
-
-  private clearRefreshTimer(): void {
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = undefined;
-    }
-  }
-
-  public refresh(): void {
-    this.clearRefreshTimer();
-    if (!this.disposed) {
-      this._onDidChangeTreeData.fire();
-    }
-  }
-
-  public dispose(): void {
-    this.disposed = true;
-    this.clearRefreshTimer();
-    this._onDidChangeTreeData.dispose();
-  }
-
-  public getTreeItem(element: BoxLiteTreeItem): vscode.TreeItem {
-    return element;
+  ) {
+    super();
   }
 
   public async getChildren(element?: BoxLiteTreeItem): Promise<BoxLiteTreeItem[]> {
@@ -90,12 +58,8 @@ export class VolumesTreeDataProvider implements vscode.TreeDataProvider<BoxLiteT
             const s = (v.state || '').toLowerCase().trim();
             return s === 'creating' || s === 'pending_create' || s === 'deleting' || s === 'pending_delete';
           });
-          if (hasTransient && !this.disposed) {
-            this.clearRefreshTimer();
-            this.refreshTimer = setTimeout(() => {
-              this.refreshTimer = undefined;
-              this.refresh();
-            }, 1500);
+          if (hasTransient) {
+            this.scheduleAutoRefresh(1500);
           }
         }
       } catch (err: any) {

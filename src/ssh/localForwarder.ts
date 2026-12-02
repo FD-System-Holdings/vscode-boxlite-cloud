@@ -167,6 +167,7 @@ export class LocalSshForwarder {
 
 export class LocalForwarderManager {
   private forwarders = new Map<string, LocalSshForwarder>();
+  private starting = new Map<string, Promise<{ host: string; port: number }>>();
 
   constructor(
     private readonly restClient: BoxliteRestSshClient,
@@ -182,6 +183,11 @@ export class LocalForwarderManager {
       return { host: '127.0.0.1', port: existing.getPort()! };
     }
 
+    const inFlight = this.starting.get(key);
+    if (inFlight) {
+      return inFlight;
+    }
+
     const forwarder = new LocalSshForwarder(
       boxId,
       targetPort,
@@ -190,8 +196,25 @@ export class LocalForwarderManager {
       this.onLog,
       this.onError
     );
-    this.forwarders.set(key, forwarder);
-    return forwarder.start();
+
+    const startPromise = forwarder
+      .start()
+      .then((addr) => {
+        this.forwarders.set(key, forwarder);
+        return addr;
+      })
+      .catch(async (err) => {
+        await forwarder.close().catch(() => {});
+        throw err;
+      })
+      .finally(() => {
+        if (this.starting.get(key) === startPromise) {
+          this.starting.delete(key);
+        }
+      });
+
+    this.starting.set(key, startPromise);
+    return startPromise;
   }
 
   public async stopForwarder(boxId: string, targetPort = 22): Promise<void> {

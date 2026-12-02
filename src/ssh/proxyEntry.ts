@@ -82,7 +82,14 @@ async function connectViaBroker(brokerPath: string, boxId: string, port: number)
       `VS Code BoxLite SSH broker not found at "${brokerPath}". Reconnect from VS Code or set BOXLITE_API_KEY.`
     );
   }
-  const descriptor = JSON.parse(fs.readFileSync(brokerPath, 'utf-8')) as Partial<BrokerDescriptor>;
+  let descriptor: Partial<BrokerDescriptor>;
+  try {
+    descriptor = JSON.parse(fs.readFileSync(brokerPath, 'utf-8')) as Partial<BrokerDescriptor>;
+  } catch {
+    throw new Error(
+      `Invalid BoxLite SSH broker descriptor at "${brokerPath}". Reconnect from VS Code or set BOXLITE_API_KEY.`
+    );
+  }
   const brokerPort = Number(descriptor?.port);
   if (
     !Number.isInteger(brokerPort) ||

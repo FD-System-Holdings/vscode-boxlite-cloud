@@ -3,50 +3,17 @@ import { BoxLiteBridgeClient } from '../bridge/client';
 import { CredentialsManager } from '../auth/credentials';
 import { LogStreamManager } from '../logs/logStream';
 import { SshStore } from '../ssh/sshStore';
-import { BoxLiteTreeItem, BoxTreeItem, BoxChildTreeItem } from './nodes';
+import { BaseBoxLiteTreeDataProvider, BoxLiteTreeItem, BoxTreeItem, BoxChildTreeItem } from './nodes';
 import { formatShortImageReference, getCatalogImageName } from '../util/validation';
 
-export class BoxesTreeDataProvider implements vscode.TreeDataProvider<BoxLiteTreeItem>, vscode.Disposable {
-  private _onDidChangeTreeData = new vscode.EventEmitter<BoxLiteTreeItem | undefined | null | void>();
-  readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
-
-  private startupReady = true;
-  private refreshTimer?: NodeJS.Timeout;
-  private disposed = false;
-
+export class BoxesTreeDataProvider extends BaseBoxLiteTreeDataProvider {
   constructor(
     private bridge: BoxLiteBridgeClient,
     private credentials: CredentialsManager,
     private logManager?: LogStreamManager,
     private sshStore?: SshStore
-  ) {}
-
-  public setStartupReady(ready: boolean): void {
-    this.startupReady = ready;
-  }
-
-  private clearRefreshTimer(): void {
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = undefined;
-    }
-  }
-
-  public refresh(): void {
-    this.clearRefreshTimer();
-    if (!this.disposed) {
-      this._onDidChangeTreeData.fire();
-    }
-  }
-
-  public dispose(): void {
-    this.disposed = true;
-    this.clearRefreshTimer();
-    this._onDidChangeTreeData.dispose();
-  }
-
-  public getTreeItem(element: BoxLiteTreeItem): vscode.TreeItem {
-    return element;
+  ) {
+    super();
   }
 
   public async getChildren(element?: BoxLiteTreeItem): Promise<BoxLiteTreeItem[]> {
@@ -90,12 +57,8 @@ export class BoxesTreeDataProvider implements vscode.TreeDataProvider<BoxLiteTre
             const s = (b.status || '').toLowerCase().trim();
             return s === 'stopping' || s === 'starting' || s === 'provisioning';
           });
-          if (hasTransient && !this.disposed) {
-            this.clearRefreshTimer();
-            this.refreshTimer = setTimeout(() => {
-              this.refreshTimer = undefined;
-              this.refresh();
-            }, 1500);
+          if (hasTransient) {
+            this.scheduleAutoRefresh(1500);
           }
         }
       } catch (err: any) {

@@ -841,15 +841,16 @@ export class SshService implements vscode.Disposable {
     const username = process.env.USERNAME || process.env.USER;
     if (!username) {
       vscode.window.showWarningMessage(
-        `Run icacls "${keyPath}" /inheritance:r /grant:r "%USERNAME%:R" to restrict key permissions.`
+        `Run icacls "${keyPath}" /inheritance:r /grant:r "%USERNAME%:F" to restrict key permissions.`
       );
       return false;
     }
+    const principal = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${username}` : username;
     const res = await this.runner.execFile('icacls', [
       keyPath,
       '/inheritance:r',
       '/grant:r',
-      `${username}:R`
+      `${principal}:F`
     ]);
     if (res.exitCode === 0) {
       vscode.window.showInformationMessage('Updated Windows ACL permissions on SSH private key.');

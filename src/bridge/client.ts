@@ -278,6 +278,18 @@ export class BoxLiteBridgeClient implements vscode.Disposable {
 
       this.pendingRequests.set(reqId, { resolve, reject, timer });
 
+      const cleanupBrokenProcess = () => {
+        if (this.process === proc) {
+          this.closeReadlines();
+          try {
+            proc.kill();
+          } catch {
+            // Ignore
+          }
+          this.process = null;
+        }
+      };
+
       const line = JSON.stringify(req) + '\n';
       if (proc.stdin && !proc.stdin.destroyed && proc.stdin.writable) {
         try {
@@ -285,13 +297,13 @@ export class BoxLiteBridgeClient implements vscode.Disposable {
         } catch (err: any) {
           clearTimeout(timer);
           this.pendingRequests.delete(reqId);
-          this.process = null;
+          cleanupBrokenProcess();
           reject(err instanceof Error ? err : new Error(String(err)));
         }
       } else {
         clearTimeout(timer);
         this.pendingRequests.delete(reqId);
-        this.process = null;
+        cleanupBrokenProcess();
         reject(new Error('Bridge stdin is closed'));
       }
     });

@@ -636,3 +636,56 @@ export function createErrorTreeItem<T extends BoxLiteTreeItem>(opts: ErrorTreeIt
     tooltip
   );
 }
+
+/** Shared TreeDataProvider lifecycle (startup readiness gate, auto-refresh timer, disposal). */
+export abstract class BaseBoxLiteTreeDataProvider
+  implements vscode.TreeDataProvider<BoxLiteTreeItem>, vscode.Disposable
+{
+  private _onDidChangeTreeData = new vscode.EventEmitter<BoxLiteTreeItem | undefined | null | void>();
+  readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
+
+  protected startupReady = true;
+  private refreshTimer?: NodeJS.Timeout;
+  protected disposed = false;
+
+  public setStartupReady(ready: boolean): void {
+    this.startupReady = ready;
+  }
+
+  protected clearRefreshTimer(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = undefined;
+    }
+  }
+
+  protected scheduleAutoRefresh(delayMs: number): void {
+    if (this.disposed) {
+      return;
+    }
+    this.clearRefreshTimer();
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined;
+      this.refresh();
+    }, delayMs);
+  }
+
+  public refresh(): void {
+    this.clearRefreshTimer();
+    if (!this.disposed) {
+      this._onDidChangeTreeData.fire();
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.clearRefreshTimer();
+    this._onDidChangeTreeData.dispose();
+  }
+
+  public getTreeItem(element: BoxLiteTreeItem): vscode.TreeItem {
+    return element;
+  }
+
+  public abstract getChildren(element?: BoxLiteTreeItem): Promise<BoxLiteTreeItem[]>;
+}

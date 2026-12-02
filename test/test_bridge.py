@@ -611,6 +611,23 @@ class TestBoxLiteBridge(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await br.handle_verify_secret_injection({"host": 'httpbingo.org"); import os; #'})
 
+    async def test_main_rejects_non_dict_json_requests_cleanly(self):
+        lines = iter(["123\n", "null\n", ""])
+        captured = []
+
+        async def fake_read_stdin_line():
+            return next(lines)
+
+        with patch.object(bridge, "read_stdin_line", side_effect=fake_read_stdin_line), \
+             patch.object(bridge, "send_response", side_effect=lambda req_id, ok, data=None, error=None: captured.append((req_id, ok, error))):
+            await bridge.main()
+
+        self.assertEqual(len(captured), 2)
+        for req_id, ok, error in captured:
+            self.assertEqual(req_id, "error")
+            self.assertFalse(ok)
+            self.assertEqual(error["code"], "InvalidRequest")
+
 
 if __name__ == "__main__":
     unittest.main()
