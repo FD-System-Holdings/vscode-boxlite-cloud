@@ -1375,23 +1375,14 @@ export class SshService implements vscode.Disposable {
               }
             }
             await this.restClient.disableSsh(creds.restUrl, creds.apiKey, boxId);
-            await this.forwarderManager.stopForwarder(boxId, targetPort);
-
-            const scopeIdentity = `${creds.restUrl.replace(/\/+$/, '')}|${contextName}`;
-            removeBoxKeyBundle(this.getStorageRoot(), scopeIdentity, boxId);
           }
 
-          await this.store.remove(contextName, boxId);
-          this.configManager.removeHost(boxId);
-          this.configManager.removeHost(boxId, this.getExtensionFallbackConfigPath());
-
-          const terminal = this.activeTerminals.get(boxId);
-          if (terminal) {
-            try {
-              terminal.dispose();
-            } catch {}
-            this.activeTerminals.delete(boxId);
-          }
+          await this.cleanupLocalBoxState(
+            boxId,
+            contextName,
+            targetPort,
+            settings.mode === 'sdk' ? this.credentials.getRestUrl() : undefined
+          );
 
           this.refreshTree?.();
           vscode.window.showInformationMessage(`SSH disabled and port 22 tunnel closed for "${displayName}".`);
@@ -1399,6 +1390,54 @@ export class SshService implements vscode.Disposable {
       );
     } catch (err) {
       await this.handleSshError(err, boxId, boxName);
+    }
+  }
+
+  private async cleanupLocalBoxState(
+    boxId: string,
+    contextName: string,
+    targetPort = 22,
+    restUrl?: string
+  ): Promise<void> {
+    await this.forwarderManager.stopForwarder(boxId, targetPort);
+
+    if (restUrl) {
+      const scopeIdentity = `${restUrl.replace(/\/+$/, '')}|${contextName}`;
+      removeBoxKeyBundle(this.getStorageRoot(), scopeIdentity, boxId);
+    }
+
+    await this.store.remove(contextName, boxId);
+    this.configManager.removeHost(boxId);
+    this.configManager.removeHost(boxId, this.getExtensionFallbackConfigPath());
+
+    const terminal = this.activeTerminals.get(boxId);
+    if (terminal) {
+      try {
+        terminal.dispose();
+      } catch {}
+      this.activeTerminals.delete(boxId);
+    }
+  }
+
+  /**
+   * Cleans up local SSH forwarders, key bundles, stored metadata, SSH config entries,
+   * and terminals for a deleted box without making remote API calls.
+   */
+  public async cleanupBoxState(rawBoxId: string): Promise<void> {
+    let boxId: string;
+    try {
+      boxId = validateBoxId(rawBoxId);
+    } catch {
+      return;
+    }
+
+    try {
+      const contextName = await this.getActiveContextName();
+      const targetPort = this.store.get(contextName, boxId)?.targetPort || 22;
+      const restUrl = this.credentials.getRestUrl();
+      await this.cleanupLocalBoxState(boxId, contextName, targetPort, restUrl);
+    } catch (err) {
+      this.log(`Failed to clean up local SSH state for deleted box ${boxId}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

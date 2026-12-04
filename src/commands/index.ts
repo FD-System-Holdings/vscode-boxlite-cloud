@@ -581,8 +581,9 @@ export function registerCommands(
         { location: vscode.ProgressLocation.Notification, title: `Deleting Box ${boxName}...` },
         async () => {
           try {
-            logManager.stopStreaming(boxId);
+            logManager?.stopStreaming?.(boxId);
             await bridge.removeBox(boxId);
+            await sshService?.cleanupBoxState?.(boxId);
             vscode.window.showInformationMessage(`Box "${boxName}" deleted.`);
             treeProvider.refresh();
             imagesProvider?.refresh();
@@ -2084,7 +2085,10 @@ export function registerCommands(
         headers: secret.headers,
         value: newValue
       };
-      await secretsManager.saveSecret(updated);
+      await secretsManager.saveSecret({
+        ...updated,
+        envVar: secret.envVar
+      });
       secretsProvider?.refresh();
 
       const nextStep = await vscode.window.showQuickPick(
@@ -2168,7 +2172,9 @@ export function registerCommands(
           'Remove Old Box'
         );
         if (choice === 'Remove Old Box') {
+          logManager?.stopStreaming?.(oldBoxId);
           await bridge.removeBox(oldBoxId);
+          await sshService?.cleanupBoxState?.(oldBoxId);
           treeProvider.refresh();
           secretsProvider?.refresh();
           vscode.window.showInformationMessage(`Removed old Box "${oldBoxLabel}".`);
@@ -2560,6 +2566,47 @@ export function registerCommands(
     })
   );
 
+  const unbindDomainAndPromptRevoke = async (dom: DomainItem): Promise<void> => {
+    const key = dom.domain || dom.id;
+    try {
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Unbinding domain ${dom.domain}...`,
+          cancellable: false
+        },
+        async () => {
+          if (typeof bridge.unbindDomain === 'function') {
+            await bridge.unbindDomain(key);
+          } else {
+            await bridge.updateDomain({ domainKey: key, boxId: null });
+          }
+          domainsProvider?.refresh();
+        }
+      );
+      if (dom.boxId && dom.port && typeof bridge.revokeTunnel === 'function') {
+        const action = await vscode.window.showInformationMessage(
+          `Domain "${dom.domain}" unbound (the port's generated tunnel URL remains active until revoked).`,
+          'Revoke Port Tunnel'
+        );
+        if (action === 'Revoke Port Tunnel') {
+          try {
+            await bridge.revokeTunnel(dom.boxId, dom.port);
+            treeProvider.refresh();
+            vscode.window.showInformationMessage(`Revoked tunnel on Box ${dom.boxId}:${dom.port}.`);
+          } catch (revokeErr: any) {
+            vscode.window.showErrorMessage(`Failed to revoke tunnel: ${formatErrorWithDiagnosis(revokeErr)}`);
+          }
+        }
+      } else {
+        vscode.window.showInformationMessage(`Domain "${dom.domain}" unbound (hostname remains reserved).`);
+      }
+    } catch (e: any) {
+      const msg = formatErrorWithDiagnosis(e);
+      vscode.window.showErrorMessage(`Failed to unbind domain: ${msg}`);
+    }
+  };
+
   context.subscriptions.push(
     vscode.commands.registerCommand('boxlite.bindDomainToBox', async (item?: DomainTreeItem | string) => {
       if (!(await ensureAuthenticated())) return;
@@ -2594,39 +2641,7 @@ export function registerCommands(
 
       const key = dom.domain || dom.id;
       if (picked.boxId === null) {
-        try {
-          await vscode.window.withProgress(
-            {
-              location: vscode.ProgressLocation.Notification,
-              title: `Unbinding ${dom.domain}...`,
-              cancellable: false
-            },
-            async () => {
-              if (typeof bridge.unbindDomain === 'function') {
-                await bridge.unbindDomain(key);
-              } else {
-                await bridge.updateDomain({ domainKey: key, boxId: null });
-              }
-              domainsProvider?.refresh();
-            }
-          );
-          if (dom.boxId && dom.port && typeof bridge.revokeTunnel === 'function') {
-            const action = await vscode.window.showInformationMessage(
-              `Domain "${dom.domain}" unbound (the port's generated tunnel URL remains active until revoked).`,
-              'Revoke Port Tunnel'
-            );
-            if (action === 'Revoke Port Tunnel') {
-              await bridge.revokeTunnel(dom.boxId, dom.port);
-              treeProvider.refresh();
-              vscode.window.showInformationMessage(`Revoked tunnel on Box ${dom.boxId}:${dom.port}.`);
-            }
-          } else {
-            vscode.window.showInformationMessage(`Domain "${dom.domain}" unbound (hostname remains reserved).`);
-          }
-        } catch (e: any) {
-          const msg = formatErrorWithDiagnosis(e);
-          vscode.window.showErrorMessage(`Failed to unbind domain: ${msg}`);
-        }
+        await unbindDomainAndPromptRevoke(dom);
         return;
       }
 
@@ -2762,40 +2777,7 @@ export function registerCommands(
       );
       if (confirm !== 'Unbind') return;
 
-      const key = dom.domain || dom.id;
-      try {
-        await vscode.window.withProgress(
-          {
-            location: vscode.ProgressLocation.Notification,
-            title: `Unbinding domain ${dom.domain}...`,
-            cancellable: false
-          },
-          async () => {
-            if (typeof bridge.unbindDomain === 'function') {
-              await bridge.unbindDomain(key);
-            } else {
-              await bridge.updateDomain({ domainKey: key, boxId: null });
-            }
-            domainsProvider?.refresh();
-          }
-        );
-        if (dom.boxId && dom.port && typeof bridge.revokeTunnel === 'function') {
-          const action = await vscode.window.showInformationMessage(
-            `Domain "${dom.domain}" unbound (the port's generated tunnel URL remains active until revoked).`,
-            'Revoke Port Tunnel'
-          );
-          if (action === 'Revoke Port Tunnel') {
-            await bridge.revokeTunnel(dom.boxId, dom.port);
-            treeProvider.refresh();
-            vscode.window.showInformationMessage(`Revoked tunnel on Box ${dom.boxId}:${dom.port}.`);
-          }
-        } else {
-          vscode.window.showInformationMessage(`Domain "${dom.domain}" unbound (hostname remains reserved).`);
-        }
-      } catch (e: any) {
-        const msg = formatErrorWithDiagnosis(e);
-        vscode.window.showErrorMessage(`Failed to unbind domain: ${msg}`);
-      }
+      await unbindDomainAndPromptRevoke(dom);
     })
   );
 

@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { showBoxConfigurationWizard } from '../src/commands/boxConfiguration';
+import { registerCommands } from '../src/commands';
 import { CredentialsManager } from '../src/auth/credentials';
 import { SecretsManager } from '../src/auth/secretsStore';
 import { PythonEnvManager } from '../src/bridge/env';
@@ -646,6 +647,208 @@ describe('Audit Regression Fixes', () => {
       await assert.rejects(() => client.sendRequest('list_boxes', {}, 1000), /Bridge stdin is closed/);
       assert.strictEqual(killed, true, 'Broken bridge process should be killed on stdin failure');
       assert.strictEqual((client as any).process, null);
+    });
+  });
+
+  describe('Audit Round 3 fixes', () => {
+    it('does not start log polling if stopStreaming is called while initial tailLog is pending', async () => {
+      let resolveInitial!: (val: { content: string; exitCode: number }) => void;
+      let tailCalls = 0;
+      const mockBridge = {
+        tailLog: () => {
+          tailCalls++;
+          if (tailCalls === 1) {
+            return new Promise((resolve) => {
+              resolveInitial = resolve;
+            });
+          }
+          return Promise.resolve({ content: 'line 2\n', exitCode: 0 });
+        }
+      } as unknown as BoxLiteBridgeClient;
+
+      const manager = new LogStreamManager(mockBridge);
+      try {
+        const startPromise = manager.openOrStreamLogs('box-stop-race', 'stop-race');
+        manager.stopStreaming('box-stop-race');
+        resolveInitial({ content: 'line 1\n', exitCode: 0 });
+        await startPromise;
+
+        assert.strictEqual(manager.isStreaming('box-stop-race'), false);
+      } finally {
+        manager.dispose();
+      }
+    });
+
+    it('cleans up local SSH forwarder, key bundle, store, and fallback config in SshService.cleanupBoxState', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boxlite-ssh-cleanup-'));
+      const stateMap = new Map<string, unknown>();
+      const fakeContext = {
+        extensionPath: process.cwd(),
+        globalStorageUri: vscode.Uri.file(tmpDir),
+        globalState: {
+          get: <T>(key: string) => stateMap.get(key) as T | undefined,
+          update: async (key: string, value: unknown) => {
+            stateMap.set(key, value);
+          }
+        }
+      } as unknown as vscode.ExtensionContext;
+
+      const store = new SshStore(fakeContext);
+      const credentials = {
+        getApiKey: async () => undefined,
+        getActiveKey: async () => undefined,
+        getRestUrl: () => 'https://api.boxlite.ai'
+      } as unknown as CredentialsManager;
+
+      const service = new SshService(
+        fakeContext,
+        {} as BoxLiteBridgeClient,
+        credentials,
+        { appendLine: () => {}, show: () => {} } as unknown as vscode.OutputChannel,
+        undefined,
+        undefined,
+        store
+      );
+
+      try {
+        const boxId = 'box-cleanup-123';
+        const contextName = await service.getActiveContextName();
+        const scopeIdentity = `https://api.boxlite.ai|${contextName}`;
+        const bundle = ensureBoxKeyBundle(tmpDir, scopeIdentity, boxId);
+        assert.strictEqual(fs.existsSync(bundle.directory), true);
+
+        await service.forwarderManager.ensureForwarder(boxId, 22);
+        await store.set(contextName, {
+          boxId,
+          contextName,
+          mode: 'sdk',
+          keyPath: bundle.clientKeyPath,
+          fingerprint: bundle.hostFingerprint,
+          sshBin: 'ssh',
+          sshArgs: [],
+          sshCommand: 'ssh box@127.0.0.1'
+        } as any);
+
+        await service.cleanupBoxState(boxId);
+
+        assert.strictEqual(store.get(contextName, boxId), undefined);
+        assert.strictEqual(fs.existsSync(bundle.directory), false);
+      } finally {
+        service.dispose();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves envVar when rotating a secret via boxlite.rotateSecret', async () => {
+      const secretStorageMap = new Map<string, string>();
+      const subscriptions: vscode.Disposable[] = [];
+      const fakeContext = {
+        subscriptions,
+        secrets: {
+          get: async (k: string) => secretStorageMap.get(k),
+          store: async (k: string, v: string) => {
+            secretStorageMap.set(k, v);
+          },
+          delete: async (k: string) => {
+            secretStorageMap.delete(k);
+          }
+        }
+      } as unknown as vscode.ExtensionContext;
+
+      const secretsManager = new SecretsManager(fakeContext);
+      await secretsManager.saveSecret({
+        name: 'openai',
+        value: 'sk-old-123',
+        hosts: ['api.openai.com'],
+        headers: { Authorization: 'Bearer {value}' },
+        envVar: 'OPENAI_API_KEY'
+      });
+
+      const origShowInput = vscode.window.showInputBox;
+      const origShowQuickPick = vscode.window.showQuickPick;
+      const origShowInfo = vscode.window.showInformationMessage;
+      (vscode.window as any).showInputBox = async () => 'sk-new-456';
+      (vscode.window as any).showQuickPick = async (items: any[]) => items[1];
+      (vscode.window as any).showInformationMessage = async () => undefined;
+
+      try {
+        registerCommands(
+          fakeContext,
+          {} as BoxLiteBridgeClient,
+          { getApiKey: async () => 'bl_key' } as unknown as CredentialsManager,
+          {} as PythonEnvManager,
+          { refresh: () => {} } as unknown as BoxesTreeDataProvider,
+          {} as BoxLiteDeployer,
+          { stopStreaming: () => {} } as unknown as LogStreamManager,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { refresh: () => {} } as unknown as SecretsTreeDataProvider,
+          secretsManager
+        );
+
+        await vscode.commands.executeCommand('boxlite.rotateSecret', 'openai');
+        const rotated = await secretsManager.getSecret('openai');
+        assert.ok(rotated);
+        assert.strictEqual(rotated!.value, 'sk-new-456');
+        assert.strictEqual(rotated!.envVar, 'OPENAI_API_KEY');
+      } finally {
+        (vscode.window as any).showInputBox = origShowInput;
+        (vscode.window as any).showQuickPick = origShowQuickPick;
+        (vscode.window as any).showInformationMessage = origShowInfo;
+        for (const d of subscriptions) {
+          d.dispose();
+        }
+      }
+    });
+
+    it('catches and reports revokeTunnel errors when unbinding a domain', async () => {
+      const subscriptions: vscode.Disposable[] = [];
+      const fakeContext = { subscriptions } as unknown as vscode.ExtensionContext;
+      const errors: string[] = [];
+
+      const origShowWarn = vscode.window.showWarningMessage;
+      const origShowInfo = vscode.window.showInformationMessage;
+      const origShowError = vscode.window.showErrorMessage;
+      (vscode.window as any).showWarningMessage = async () => 'Unbind';
+      (vscode.window as any).showInformationMessage = async () => 'Revoke Port Tunnel';
+      (vscode.window as any).showErrorMessage = async (msg: string) => {
+        errors.push(msg);
+      };
+
+      const mockBridge = {
+        listDomains: async () => [
+          { id: 'dom-1', domain: 'app.boxliteapp.com', status: 'active', boxId: 'box-1', port: 8080 }
+        ],
+        unbindDomain: async () => ({ domainKey: 'app.boxliteapp.com', unbound: true }),
+        revokeTunnel: async () => {
+          throw new Error('Box not found (404)');
+        }
+      } as unknown as BoxLiteBridgeClient;
+
+      try {
+        registerCommands(
+          fakeContext,
+          mockBridge,
+          { getApiKey: async () => 'bl_key' } as unknown as CredentialsManager,
+          {} as PythonEnvManager,
+          { refresh: () => {} } as unknown as BoxesTreeDataProvider,
+          {} as BoxLiteDeployer,
+          { stopStreaming: () => {} } as unknown as LogStreamManager
+        );
+
+        await vscode.commands.executeCommand('boxlite.unbindDomain', 'app.boxliteapp.com');
+        assert.strictEqual(errors.length, 1);
+        assert.ok(errors[0].includes('Failed to revoke tunnel'));
+      } finally {
+        (vscode.window as any).showWarningMessage = origShowWarn;
+        (vscode.window as any).showInformationMessage = origShowInfo;
+        (vscode.window as any).showErrorMessage = origShowError;
+        for (const d of subscriptions) {
+          d.dispose();
+        }
+      }
     });
   });
 });

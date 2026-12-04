@@ -44,6 +44,7 @@ export class LogStreamManager implements vscode.Disposable {
   private channels = new Map<string, vscode.OutputChannel>();
   private intervals = new Map<string, NodeJS.Timeout>();
   private errorCounts = new Map<string, number>();
+  private streamTokens = new Map<string, number>();
   private isDisposed = false;
 
   constructor(private bridge: BoxLiteBridgeClient) {}
@@ -78,6 +79,9 @@ export class LogStreamManager implements vscode.Disposable {
     if (this.isDisposed) {
       return;
     }
+    const token = (this.streamTokens.get(boxId) || 0) + 1;
+    this.streamTokens.set(boxId, token);
+
     let channel = this.channels.get(boxId);
     if (!channel) {
       channel = vscode.window.createOutputChannel(`BoxLite: ${boxName} (${boxId.substring(0, 8)})`);
@@ -111,11 +115,11 @@ export class LogStreamManager implements vscode.Disposable {
       this.safeAppendLine(channel, `[error] Could not read /tmp/server.log: ${e.message}`);
     }
 
-    // Clear existing interval if already polling
-    this.stopStreaming(boxId);
-    if (this.isDisposed) {
+    // Clear existing interval if already polling, but bail out if stopped/superseded while fetching initial logs
+    if (this.isDisposed || this.streamTokens.get(boxId) !== token) {
       return;
     }
+    this.clearIntervalOnly(boxId);
 
     let inFlight = false;
     const interval = setInterval(async () => {
@@ -172,7 +176,7 @@ export class LogStreamManager implements vscode.Disposable {
     this.intervals.set(boxId, interval);
   }
 
-  public stopStreaming(boxId: string) {
+  private clearIntervalOnly(boxId: string): void {
     if (this.intervals.has(boxId)) {
       clearInterval(this.intervals.get(boxId)!);
       this.intervals.delete(boxId);
@@ -180,8 +184,14 @@ export class LogStreamManager implements vscode.Disposable {
     this.errorCounts.delete(boxId);
   }
 
+  public stopStreaming(boxId: string) {
+    this.streamTokens.set(boxId, (this.streamTokens.get(boxId) || 0) + 1);
+    this.clearIntervalOnly(boxId);
+  }
+
   public dispose() {
     this.isDisposed = true;
+    this.streamTokens.clear();
     for (const [, timer] of this.intervals.entries()) {
       clearInterval(timer);
     }
