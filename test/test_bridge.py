@@ -673,6 +673,35 @@ class TestBoxLiteBridge(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(ok)
             self.assertEqual(error["code"], "InvalidRequest")
 
+    async def test_dispatch_redacts_secrets_and_api_keys_in_errors(self):
+        br = bridge.BoxLiteBridge()
+
+        async def fail_create(_args):
+            raise RuntimeError(
+                "Authorization: Bearer super_bearer_tok failed for key bl_secret_api_key_999 and val sk-supersecret-1234"
+            )
+
+        br.handle_create_box = fail_create
+        captured = []
+        with patch.dict(os.environ, {"BOXLITE_API_KEY": "bl_secret_api_key_999"}):
+            with patch.object(bridge, "send_response", side_effect=lambda req_id, ok, data=None, error=None: captured.append((req_id, ok, error))):
+                await br.dispatch({
+                    "id": "req_redact",
+                    "op": "create_box",
+                    "args": {
+                        "secrets": [{"name": "openai", "value": "sk-supersecret-1234"}]
+                    },
+                })
+
+        self.assertEqual(len(captured), 1)
+        _, ok, err = captured[0]
+        self.assertFalse(ok)
+        self.assertNotIn("super_bearer_tok", err["message"])
+        self.assertNotIn("bl_secret_api_key_999", err["message"])
+        self.assertNotIn("sk-supersecret-1234", err["message"])
+        self.assertNotIn("bl_secret_api_key_999", err["stack"])
+        self.assertNotIn("sk-supersecret-1234", err["stack"])
+
 
 if __name__ == "__main__":
     unittest.main()

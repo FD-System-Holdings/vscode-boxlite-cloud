@@ -65,6 +65,24 @@ export const DEFAULT_CONFIG: BoxliteProjectConfig = {
   diskSizeGb: 10
 };
 
+export function normalizeEnvMap(env?: string[] | Record<string, string>): Record<string, string> {
+  const envMap: Record<string, string> = {};
+  if (!env) {
+    return envMap;
+  }
+  if (Array.isArray(env)) {
+    for (const entry of env) {
+      const idx = String(entry).indexOf('=');
+      if (idx > 0) {
+        envMap[String(entry).substring(0, idx)] = String(entry).substring(idx + 1);
+      }
+    }
+  } else {
+    Object.assign(envMap, env);
+  }
+  return envMap;
+}
+
 export function buildSupervisorEntrypoint(startCmd: string = 'python3 -u server.py'): string[] {
   return [
     'sh',
@@ -176,16 +194,7 @@ export class ProjectManager {
 
       if (sanitized.envVar) {
         if (!json.env || Array.isArray(json.env)) {
-          const envMap: Record<string, string> = {};
-          if (Array.isArray(json.env)) {
-            for (const entry of json.env) {
-              const idx = String(entry).indexOf('=');
-              if (idx > 0) {
-                envMap[String(entry).substring(0, idx)] = String(entry).substring(idx + 1);
-              }
-            }
-          }
-          json.env = envMap;
+          json.env = normalizeEnvMap(json.env);
         }
         json.env[sanitized.envVar] = formatSecretPlaceholder(sanitized.name);
       }

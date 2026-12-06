@@ -82,6 +82,25 @@ export class LinkApiKeyActionTreeItem extends BoxLiteTreeItem {
   }
 }
 
+const BOX_RUNNING_STATUSES = new Set(['running', 'ready', 'active']);
+const BOX_STOPPED_STATUSES = new Set([
+  'stopped',
+  'terminated',
+  'exited',
+  'configured',
+  'paused',
+  'inactive',
+  'shutdown'
+]);
+
+export function isBoxRunningStatus(status?: string): boolean {
+  return BOX_RUNNING_STATUSES.has((status || '').toLowerCase().trim());
+}
+
+export function isBoxStoppedStatus(status?: string): boolean {
+  return BOX_STOPPED_STATUSES.has((status || '').toLowerCase().trim());
+}
+
 export class BoxTreeItem extends BoxLiteTreeItem {
   public readonly box: BoxListItem;
   public readonly tunnels: TunnelInfo[] = [];
@@ -92,15 +111,8 @@ export class BoxTreeItem extends BoxLiteTreeItem {
     this.tunnels = box.tunnels || [];
 
     const status = (box.status || '').toLowerCase().trim() || 'unknown';
-    const isRunning = status === 'running' || status === 'ready' || status === 'active';
-    const isStopped =
-      status === 'stopped' ||
-      status === 'terminated' ||
-      status === 'exited' ||
-      status === 'configured' ||
-      status === 'paused' ||
-      status === 'inactive' ||
-      status === 'shutdown';
+    const isRunning = isBoxRunningStatus(status);
+    const isStopped = isBoxStoppedStatus(status);
     const canStop = isRunning;
     const canStart = isStopped && !isRunning;
 

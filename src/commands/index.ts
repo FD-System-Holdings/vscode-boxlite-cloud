@@ -2137,7 +2137,10 @@ export function registerCommands(
             const inspected = await bridge.inspectBox(oldBoxId);
             oldBoxLabel = inspected.name || oldBoxId;
             const existingSecrets: SecretConfigSpec[] = Array.isArray(inspected.secrets) ? inspected.secrets : [];
-            const otherSpecs = existingSecrets.filter((s: SecretConfigSpec) => s.name !== updated.name);
+            const rotatedKey = updated.name.trim().toLowerCase();
+            const otherSpecs = existingSecrets.filter(
+              (s: SecretConfigSpec) => (s.name || '').trim().toLowerCase() !== rotatedKey
+            );
             const resolvedOthers = await secretsManager.resolveSecrets(otherSpecs);
             if (resolvedOthers.missing.length > 0) {
               throw new Error(

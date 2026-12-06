@@ -3,7 +3,14 @@ import { BoxLiteBridgeClient } from '../bridge/client';
 import { CredentialsManager } from '../auth/credentials';
 import { LogStreamManager } from '../logs/logStream';
 import { SshStore } from '../ssh/sshStore';
-import { BaseBoxLiteTreeDataProvider, BoxLiteTreeItem, BoxTreeItem, BoxChildTreeItem } from './nodes';
+import {
+  BaseBoxLiteTreeDataProvider,
+  BoxLiteTreeItem,
+  BoxTreeItem,
+  BoxChildTreeItem,
+  isBoxRunningStatus,
+  isBoxStoppedStatus
+} from './nodes';
 import { formatShortImageReference, getCatalogImageName } from '../util/validation';
 
 export class BoxesTreeDataProvider extends BaseBoxLiteTreeDataProvider {
@@ -80,15 +87,8 @@ export class BoxesTreeDataProvider extends BaseBoxLiteTreeDataProvider {
       const children: BoxLiteTreeItem[] = [];
       const status = (element.box.status || '').toLowerCase().trim();
       // 1. Power Action (Stop / Start Box)
-      const isRunning = status === 'running' || status === 'ready' || status === 'active';
-      const isStopped =
-        status === 'stopped' ||
-        status === 'terminated' ||
-        status === 'exited' ||
-        status === 'configured' ||
-        status === 'paused' ||
-        status === 'inactive' ||
-        status === 'shutdown';
+      const isRunning = isBoxRunningStatus(status);
+      const isStopped = isBoxStoppedStatus(status);
 
       if (isRunning) {
         children.push(

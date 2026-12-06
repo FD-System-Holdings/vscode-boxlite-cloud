@@ -850,5 +850,123 @@ describe('Audit Regression Fixes', () => {
         }
       }
     });
+
+    it('closes in-flight LocalForwarderManager startup when stopForwarder is called', async () => {
+      const { LocalForwarderManager, LocalSshForwarder } = await import('../src/ssh/localForwarder');
+      let resolveStart!: (addr: { host: string; port: number }) => void;
+      let closeCount = 0;
+
+      const origStart = LocalSshForwarder.prototype.start;
+      const origClose = LocalSshForwarder.prototype.close;
+      LocalSshForwarder.prototype.start = function () {
+        return new Promise((resolve) => {
+          resolveStart = resolve;
+        });
+      };
+      LocalSshForwarder.prototype.close = async function () {
+        closeCount++;
+      };
+
+      try {
+        const mgr = new LocalForwarderManager(
+          {} as any,
+          async () => ({ restUrl: 'https://api.boxlite.ai', apiKey: 'bl_key' })
+        );
+        const startPromise = mgr.ensureForwarder('box-race-1', 22);
+        const stopPromise = mgr.stopForwarder('box-race-1', 22);
+        resolveStart({ host: '127.0.0.1', port: 43210 });
+
+        await assert.rejects(startPromise, /stopped during startup/);
+        await stopPromise;
+        assert.ok(closeCount >= 1);
+      } finally {
+        LocalSshForwarder.prototype.start = origStart;
+        LocalSshForwarder.prototype.close = origClose;
+      }
+    });
+
+    it('filters sibling secrets case-insensitively when rotating a secret and replacing a Box', async () => {
+      const secretStorageMap = new Map<string, string>();
+      const subscriptions: vscode.Disposable[] = [];
+      const fakeContext = {
+        subscriptions,
+        secrets: {
+          get: async (k: string) => secretStorageMap.get(k),
+          store: async (k: string, v: string) => {
+            secretStorageMap.set(k, v);
+          },
+          delete: async (k: string) => {
+            secretStorageMap.delete(k);
+          }
+        }
+      } as unknown as vscode.ExtensionContext;
+
+      const secretsManager = new SecretsManager(fakeContext);
+      await secretsManager.saveSecret({
+        name: 'openai',
+        value: 'sk-old-123',
+        hosts: ['api.openai.com'],
+        headers: { Authorization: 'Bearer {value}' }
+      });
+
+      let capturedCreateArgs: any;
+      const mockBridge = {
+        listBoxes: async () => [{ id: 'box-1', name: 'my-box', status: 'running' }],
+        inspectBox: async () => ({
+          id: 'box-1',
+          name: 'my-box',
+          image: 'python:alpine',
+          secrets: [
+            { name: 'OpenAI', hosts: ['api.openai.com'], headers: { Authorization: 'Bearer {value}' } }
+          ]
+        }),
+        createBox: async (args: any) => {
+          capturedCreateArgs = args;
+          return { boxId: 'box-2', name: 'my-box-rotated', status: 'running' };
+        }
+      } as unknown as BoxLiteBridgeClient;
+
+      const origShowInput = vscode.window.showInputBox;
+      const origShowQuickPick = vscode.window.showQuickPick;
+      const origShowInfo = vscode.window.showInformationMessage;
+      let qpCall = 0;
+      (vscode.window as any).showInputBox = async () => 'sk-new-999';
+      (vscode.window as any).showQuickPick = async (items: any[]) => {
+        qpCall++;
+        return items[0];
+      };
+      (vscode.window as any).showInformationMessage = async () => undefined;
+
+      try {
+        registerCommands(
+          fakeContext,
+          mockBridge,
+          { getApiKey: async () => 'bl_key' } as unknown as CredentialsManager,
+          {} as PythonEnvManager,
+          { refresh: () => {} } as unknown as BoxesTreeDataProvider,
+          {} as BoxLiteDeployer,
+          { stopStreaming: () => {} } as unknown as LogStreamManager,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { refresh: () => {} } as unknown as SecretsTreeDataProvider,
+          secretsManager
+        );
+
+        await vscode.commands.executeCommand('boxlite.rotateSecret', 'openai');
+        assert.strictEqual(qpCall, 2);
+        assert.ok(capturedCreateArgs);
+        assert.strictEqual(capturedCreateArgs.secrets.length, 1);
+        assert.strictEqual(capturedCreateArgs.secrets[0].value, 'sk-new-999');
+      } finally {
+        (vscode.window as any).showInputBox = origShowInput;
+        (vscode.window as any).showQuickPick = origShowQuickPick;
+        (vscode.window as any).showInformationMessage = origShowInfo;
+        for (const d of subscriptions) {
+          d.dispose();
+        }
+      }
+    });
   });
 });

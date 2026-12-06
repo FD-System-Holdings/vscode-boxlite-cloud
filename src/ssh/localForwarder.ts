@@ -168,6 +168,8 @@ export class LocalSshForwarder {
 export class LocalForwarderManager {
   private forwarders = new Map<string, LocalSshForwarder>();
   private starting = new Map<string, Promise<{ host: string; port: number }>>();
+  private cancelledKeys = new Set<string>();
+  private disposed = false;
 
   constructor(
     private readonly restClient: BoxliteRestSshClient,
@@ -177,7 +179,12 @@ export class LocalForwarderManager {
   ) {}
 
   public async ensureForwarder(boxId: string, targetPort = 22): Promise<{ host: string; port: number }> {
+    if (this.disposed) {
+      throw new Error('LocalForwarderManager has been disposed.');
+    }
     const key = `${boxId}:${targetPort}`;
+    this.cancelledKeys.delete(key);
+
     const existing = this.forwarders.get(key);
     if (existing && existing.isListening() && existing.getPort()) {
       return { host: '127.0.0.1', port: existing.getPort()! };
@@ -199,7 +206,11 @@ export class LocalForwarderManager {
 
     const startPromise = forwarder
       .start()
-      .then((addr) => {
+      .then(async (addr) => {
+        if (this.disposed || this.cancelledKeys.has(key)) {
+          await forwarder.close().catch(() => {});
+          throw new Error(`SSH forwarder for ${boxId}:${targetPort} was stopped during startup.`);
+        }
         this.forwarders.set(key, forwarder);
         return addr;
       })
@@ -219,16 +230,29 @@ export class LocalForwarderManager {
 
   public async stopForwarder(boxId: string, targetPort = 22): Promise<void> {
     const key = `${boxId}:${targetPort}`;
+    this.cancelledKeys.add(key);
+
     const forwarder = this.forwarders.get(key);
     if (forwarder) {
       this.forwarders.delete(key);
       await forwarder.close();
     }
+
+    const inFlight = this.starting.get(key);
+    if (inFlight) {
+      await inFlight.catch(() => {});
+    }
   }
 
   public async dispose(): Promise<void> {
+    this.disposed = true;
     const all = Array.from(this.forwarders.values());
     this.forwarders.clear();
-    await Promise.all(all.map((f) => f.close()));
+    const inFlight = Array.from(this.starting.values());
+    await Promise.all([
+      ...all.map((f) => f.close()),
+      ...inFlight.map((p) => p.catch(() => {}))
+    ]);
+    this.cancelledKeys.clear();
   }
 }

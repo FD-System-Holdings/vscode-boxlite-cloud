@@ -253,8 +253,14 @@ class RestRuntimeFallback:
         }
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        parsed_host = (urllib.parse.urlparse(self.rest_url).hostname or "").lower()
+        open_fn = (
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+            if parsed_host in _LOOPBACK_HOSTS
+            else urllib.request.urlopen
+        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with open_fn(req, timeout=timeout) as resp:
                 content = resp.read().decode("utf-8")
                 if content:
                     return json.loads(content)
@@ -656,6 +662,30 @@ class BoxLiteBridge:
         self.rt = None
         self.boxes: Dict[str, Any] = {}
         self.box_secrets: Dict[str, List[Dict[str, Any]]] = {}
+
+    def _redact_text(self, text: str, args: Optional[Dict[str, Any]] = None) -> str:
+        if not text:
+            return text
+        redacted = re.sub(r"(Bearer\s+)[A-Za-z0-9._\-+/=]+", r"\1<REDACTED>", text, flags=re.IGNORECASE)
+        api_key = (os.environ.get("BOXLITE_API_KEY") or "").strip()
+        if api_key and len(api_key) >= 4:
+            redacted = redacted.replace(api_key, "<REDACTED_API_KEY>")
+        if isinstance(args, dict):
+            candidates: List[str] = []
+            password = args.get("password")
+            if isinstance(password, str) and password.strip():
+                candidates.append(password.strip())
+            raw_secrets = args.get("secrets")
+            if isinstance(raw_secrets, list):
+                for s in raw_secrets:
+                    if isinstance(s, dict):
+                        val = s.get("value")
+                        if isinstance(val, str) and val.strip():
+                            candidates.append(val.strip())
+            for secret_val in candidates:
+                if len(secret_val) >= 4:
+                    redacted = redacted.replace(secret_val, "<REDACTED_SECRET>")
+        return redacted
 
     def _redact_secrets(self, raw_secrets: Any) -> List[Dict[str, Any]]:
         if not raw_secrets or not isinstance(raw_secrets, list):
@@ -2490,9 +2520,9 @@ class BoxLiteBridge:
             result = await handler(args)
             send_response(req_id, True, data=result)
         except Exception as e:
-            tb = traceback.format_exc()
+            tb = self._redact_text(traceback.format_exc(), args)
             error_class = e.__class__.__name__
-            message = str(e)
+            message = self._redact_text(str(e), args)
 
             # Formulate structured diagnostic guidance according to §5
             diagnosis = None

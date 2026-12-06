@@ -125,6 +125,10 @@ const mockVscode = {
   },
   Disposable: class {
     dispose() {}
+  },
+  StatusBarAlignment: {
+    Left: 1,
+    Right: 2
   }
 };
 

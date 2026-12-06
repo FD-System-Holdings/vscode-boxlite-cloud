@@ -8,7 +8,7 @@ import { BoxLiteBridgeClient } from '../bridge/client';
 import { SecretSpec } from '../bridge/protocol';
 import { CredentialsManager } from '../auth/credentials';
 import { SecretsManager } from '../auth/secretsStore';
-import { ProjectManager, buildSupervisorEntrypoint } from './project';
+import { ProjectManager, buildSupervisorEntrypoint, normalizeEnvMap } from './project';
 import { LogStreamManager } from '../logs/logStream';
 import { formatErrorWithDiagnosis } from '../util/diagnosis';
 import { formatSecretPlaceholder, validateEnvAgainstSecrets } from '../util/validation';
@@ -216,19 +216,7 @@ export class BoxLiteDeployer {
 
             // Resolve Secrets proxy injection rules from workstation SecretStorage
             let resolvedSecrets: SecretSpec[] | undefined;
-            const envMap: Record<string, string> = {};
-            if (config.env) {
-              if (Array.isArray(config.env)) {
-                for (const entry of config.env) {
-                  const idx = String(entry).indexOf('=');
-                  if (idx > 0) {
-                    envMap[String(entry).substring(0, idx)] = String(entry).substring(idx + 1);
-                  }
-                }
-              } else {
-                Object.assign(envMap, config.env);
-              }
-            }
+            const envMap = normalizeEnvMap(config.env);
 
             if (config.secrets && config.secrets.length > 0) {
               const resolvedList: SecretSpec[] = [];
