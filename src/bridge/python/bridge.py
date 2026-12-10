@@ -647,14 +647,7 @@ class RestRuntimeFallback:
             raise ValueError("box_id is required to bind a domain.")
         if port is _UNSET or port is None:
             raise ValueError("port is required to bind a domain.")
-        return await self.bind_domain(hostname, str(box_id), int(port))
-
-    async def remove_domain(self, key: str) -> None:
-        raise RuntimeError(
-            "BoxLite Cloud /v1/domains does not support deleting reserved domains. "
-            "Use 'Unbind Domain' (DELETE /v1/domains/{domain}/target) to stop routing while keeping the hostname reserved, "
-            "or manage custom domains in BoxLite Console (https://app.boxlite.ai)."
-        )
+        return await this.bind_domain(hostname, str(box_id), int(port))
 
 
 class BoxLiteBridge:
@@ -2490,12 +2483,6 @@ class BoxLiteBridge:
             return self._format_domain({"hostname": hostname, "url": f"https://{hostname}", "target": None})
 
         return await self.handle_bind_domain({"domainKey": key, "boxId": box_id, "port": port})
-
-    async def handle_remove_domain(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        rt = self.ensure_runtime()
-        key = args["domainKey"]
-        await self._rest_fallback(rt).remove_domain(key)
-        return {"domainKey": key, "removed": True}
 
     async def dispatch(self, req: Dict[str, Any]):
         req_id = req.get("id", "none")

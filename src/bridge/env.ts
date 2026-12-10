@@ -11,7 +11,8 @@ export class PythonEnvManager {
 
   constructor(
     private context: vscode.ExtensionContext,
-    outputChannel: vscode.OutputChannel
+    outputChannel: vscode.OutputChannel,
+    private executableProbeTimeoutMs = 3000
   ) {
     this.outputChannel = outputChannel;
   }
@@ -92,19 +93,40 @@ export class PythonEnvManager {
 
   private async testExecutable(execName: string): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (ok: boolean) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+        }
+        resolve(ok);
+      };
+
       try {
         const { bin, args } = parseExecutableCommand(execName);
         const fullArgs = args.concat(['-c', 'import sys; print(sys.version_info[0])']);
         const env = createCleanSubprocessEnv();
         const proc = spawn(bin, fullArgs, { stdio: 'pipe', env, windowsHide: true });
         let out = '';
+        timer = setTimeout(() => {
+          try {
+            proc.kill();
+          } catch {
+            // Ignore
+          }
+          finish(false);
+        }, this.executableProbeTimeoutMs);
         proc.stdout.on('data', (d) => { out += d.toString(); });
         proc.on('close', (code) => {
-          resolve(code === 0 && out.trim().startsWith('3'));
+          finish(code === 0 && out.trim().startsWith('3'));
         });
-        proc.on('error', () => resolve(false));
+        proc.on('error', () => finish(false));
       } catch {
-        resolve(false);
+        finish(false);
       }
     });
   }

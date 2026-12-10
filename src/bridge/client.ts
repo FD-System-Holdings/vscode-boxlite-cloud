@@ -501,10 +501,6 @@ export class BoxLiteBridgeClient implements vscode.Disposable {
     return this.sendRequest<DomainItem>('update_domain', args, 30000);
   }
 
-  public async removeDomain(domainKey: string): Promise<{ domainKey: string; removed: boolean }> {
-    return this.sendRequest<{ domainKey: string; removed: boolean }>('remove_domain', { domainKey }, 30000);
-  }
-
   public restartBridge() {
     this.spawnGeneration++;
     this.startPromise = null;

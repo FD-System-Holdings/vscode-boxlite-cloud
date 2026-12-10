@@ -246,6 +246,18 @@ export function upsertBlock(
   };
 }
 
+function spliceManagedSpan(configText: string, span: ManagedBlockSpan, eol: string): string {
+  const before = configText.slice(0, span.startIndex).replace(/[ \t\r\n]+$/, '');
+  const after = configText.slice(span.endIndex).replace(/^[ \t\r\n]+/, '');
+  if (before && after) {
+    return `${before}${eol}${eol}${after}`;
+  }
+  if (before) {
+    return `${before}${eol}`;
+  }
+  return after;
+}
+
 export function removeBlock(
   configText: string,
   boxId: string
@@ -255,20 +267,7 @@ export function removeBlock(
     return { content: configText, removed: false };
   }
 
-  const eol = detectEol(configText);
-  const before = configText.slice(0, existing.startIndex).replace(/[ \t\r\n]+$/, '');
-  const after = configText.slice(existing.endIndex).replace(/^[ \t\r\n]+/, '');
-
-  let nextContent = '';
-  if (before && after) {
-    nextContent = `${before}${eol}${eol}${after}`;
-  } else if (before) {
-    nextContent = `${before}${eol}`;
-  } else if (after) {
-    nextContent = after;
-  }
-
-  return { content: nextContent, removed: true };
+  return { content: spliceManagedSpan(configText, existing, detectEol(configText)), removed: true };
 }
 
 export function removeAllManagedBlocks(configText: string): { content: string; removedCount: number } {
@@ -280,16 +279,7 @@ export function removeAllManagedBlocks(configText: string): { content: string; r
   const eol = detectEol(configText);
   let current = configText;
   for (let i = spans.length - 1; i >= 0; i--) {
-    const span = spans[i];
-    const before = current.slice(0, span.startIndex).replace(/[ \t\r\n]+$/, '');
-    const after = current.slice(span.endIndex).replace(/^[ \t\r\n]+/, '');
-    if (before && after) {
-      current = `${before}${eol}${eol}${after}`;
-    } else if (before) {
-      current = `${before}${eol}`;
-    } else {
-      current = after;
-    }
+    current = spliceManagedSpan(current, spans[i], eol);
   }
 
   return { content: current, removedCount: spans.length };

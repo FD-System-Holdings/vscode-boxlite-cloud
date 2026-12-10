@@ -968,5 +968,32 @@ describe('Audit Regression Fixes', () => {
         }
       }
     });
+
+    it('PythonEnvManager.testExecutable times out on hanging executables instead of wedging', async () => {
+      const fakeContext = {
+        globalStorageUri: { fsPath: path.join(os.tmpdir(), `boxlite-env-timeout-${Date.now()}`) }
+      } as unknown as vscode.ExtensionContext;
+      const fakeOutput = { append: () => {}, appendLine: () => {} } as unknown as vscode.OutputChannel;
+      const envManager = new PythonEnvManager(fakeContext, fakeOutput, 50);
+
+      const start = Date.now();
+      const ok = await (envManager as any).testExecutable(`"${process.execPath}" -e "setTimeout(() => {}, 5000)"`);
+      const elapsed = Date.now() - start;
+
+      assert.strictEqual(ok, false);
+      assert.ok(elapsed < 2000, `Expected probe timeout quickly, took ${elapsed}ms`);
+    });
+
+    it('NodeCliRunner.execFile handles child.stdin EPIPE errors without crashing when process exits early', async () => {
+      const { NodeCliRunner } = await import('../src/ssh/cli');
+      const runner = new NodeCliRunner();
+      // Spawn node that exits immediately without reading stdin while writing a large payload
+      const bigPayload = 'x'.repeat(256 * 1024);
+      const resOrErr = await runner
+        .execFile(process.execPath, ['-e', 'process.exit(1)'], { stdin: bigPayload, timeoutMs: 5000 })
+        .catch((err) => err);
+
+      assert.ok(resOrErr !== undefined);
+    });
   });
 });

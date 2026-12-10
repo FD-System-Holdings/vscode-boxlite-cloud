@@ -87,7 +87,7 @@ export function buildSupervisorEntrypoint(startCmd: string = 'python3 -u server.
   return [
     'sh',
     '-c',
-    `while true; do if [ -d /app ] && [ "$(ls -A /app 2>/dev/null)" ]; then cd /app && ${startCmd} >>/tmp/server.log 2>&1; fi; sleep 2; done`
+    `while true; do if [ -d /app ] && [ "$(ls -A /app 2>/dev/null)" ]; then cd /app && { ${startCmd}; } >>/tmp/server.log 2>&1; fi; sleep 2; done`
   ];
 }
 

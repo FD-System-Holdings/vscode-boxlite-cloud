@@ -94,19 +94,22 @@ export class NodeCliRunner implements CliRunner {
           }
         }, timeout);
 
+        const finishError = (err: unknown) => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        };
+
         child.stdout?.on('data', (chunk: Buffer | string) => {
           stdout += chunk.toString();
         });
         child.stderr?.on('data', (chunk: Buffer | string) => {
           stderr += chunk.toString();
         });
-        child.on('error', (err) => {
-          clearTimeout(timer);
-          if (!settled) {
-            settled = true;
-            reject(err);
-          }
-        });
+        child.stdin?.on('error', finishError);
+        child.on('error', finishError);
         child.on('close', (code) => {
           clearTimeout(timer);
           if (!settled) {
@@ -123,11 +126,7 @@ export class NodeCliRunner implements CliRunner {
           child.stdin?.write(options.stdin);
           child.stdin?.end();
         } catch (err) {
-          clearTimeout(timer);
-          if (!settled) {
-            settled = true;
-            reject(err);
-          }
+          finishError(err);
         }
       });
     }

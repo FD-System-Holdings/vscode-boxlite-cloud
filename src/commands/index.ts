@@ -2175,12 +2175,18 @@ export function registerCommands(
           'Remove Old Box'
         );
         if (choice === 'Remove Old Box') {
-          logManager?.stopStreaming?.(oldBoxId);
-          await bridge.removeBox(oldBoxId);
-          await sshService?.cleanupBoxState?.(oldBoxId);
-          treeProvider.refresh();
-          secretsProvider?.refresh();
-          vscode.window.showInformationMessage(`Removed old Box "${oldBoxLabel}".`);
+          try {
+            logManager?.stopStreaming?.(oldBoxId);
+            await bridge.removeBox(oldBoxId);
+            await sshService?.cleanupBoxState?.(oldBoxId);
+            treeProvider.refresh();
+            secretsProvider?.refresh();
+            vscode.window.showInformationMessage(`Removed old Box "${oldBoxLabel}".`);
+          } catch (removeErr: any) {
+            vscode.window.showErrorMessage(
+              `Replacement Box created, but failed to remove old Box "${oldBoxLabel}": ${formatErrorWithDiagnosis(removeErr)}`
+            );
+          }
         }
       } catch (e: any) {
         const msg = formatErrorWithDiagnosis(e);

@@ -37,6 +37,11 @@ describe('Project Configuration & Defaults', () => {
     assert.strictEqual(cmd[2].includes('server.py'), false);
   });
 
+  it('should group multi-step start commands so all output is logged and guarded by cd /app', () => {
+    const cmd = buildSupervisorEntrypoint('npm run build && npm start');
+    assert.strictEqual(cmd[2].includes('cd /app && { npm run build && npm start; } >>/tmp/server.log 2>&1'), true);
+  });
+
   it('should save boxId into boxlite.json correctly', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boxlite-test-'));
     const configPath = path.join(tempDir, 'boxlite.json');
